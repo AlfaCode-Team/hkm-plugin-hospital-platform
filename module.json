@@ -1,0 +1,37 @@
+{
+    "name": "hospitalplatform",
+    "version": "1.0.0",
+    "solves": "hospital.platform",
+    "type": "module",
+    "kernel": "^1.22.0",
+    "requires": [
+        "database.management",
+        "tenancy.routing",
+        "audit.trail"
+    ],
+    "exposes": [
+        "Plugins\\HospitalPlatform\\API\\Contracts\\HospitalDirectoryContract",
+        "Plugins\\HospitalPlatform\\API\\Contracts\\HospitalProvisioningContract",
+        "Plugins\\HospitalPlatform\\API\\Contracts\\PlatformAuthContract",
+        "Plugins\\HospitalPlatform\\API\\Contracts\\HospitalSchemaContract"
+    ],
+    "routes": [],
+    "emits": [],
+    "commands": [
+        "Plugins\\HospitalPlatform\\Infrastructure\\Cli\\AddHospitalCommand",
+        "Plugins\\HospitalPlatform\\Infrastructure\\Cli\\ListHospitalsCommand",
+        "Plugins\\HospitalPlatform\\Infrastructure\\Cli\\OpenHospitalCommand",
+        "Plugins\\HospitalPlatform\\Infrastructure\\Cli\\AddPlatformAdminCommand",
+        "Plugins\\HospitalPlatform\\Infrastructure\\Cli\\AddStaffCommand"
+    ],
+    "documentation": "The CONTROL PLANE of this cloud: one hospital is one tenant, with its own database and its own host. The registry it reads and writes (`tenants`, `tenant_hosts`) belongs to the Tenancy plugin and the clinical tables belong to the Hospital plugin's tenant template; the one table this owns is `platform_sessions`, the sign-ins on the control-plane host. It exists so that provisioning a hospital is one reviewed action — `hospital:add` at a terminal, or the console's Add-a-hospital form behind a platform-admin session — instead of four hand-written INSERTs.",
+    "config": [
+        {
+            "key": "HOSPITAL_TENANT_PATH",
+            "type": "string",
+            "required": false,
+            "default": "database/tenants",
+            "description": "Where a SQLite hospital's database file is created, relative to the project root. Ignored on every other driver, where the database must already exist."
+        }
+    ]
+}

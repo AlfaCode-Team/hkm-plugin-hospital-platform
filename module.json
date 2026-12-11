@@ -1,6 +1,6 @@
 {
-    "name": "hospitalplatform",
-    "version": "1.0.0",
+    "name": "hospital-platform",
+    "version": "1.0.1",
     "solves": "hospital.platform",
     "type": "module",
     "kernel": "^1.22.0",

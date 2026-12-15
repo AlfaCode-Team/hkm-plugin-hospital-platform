@@ -70,9 +70,48 @@ final class AddStaffCommand extends AbstractCommand
         $this->addOption('slug', '', 'The hospital, as `hospital:list` shows it', acceptsValue: true);
         $this->addOption('username', '', 'Sign-in name, unique within the hospital', acceptsValue: true);
         $this->addOption('name', '', 'Full name as it appears on screens and receipts', acceptsValue: true, default: '');
-        $this->addOption('role', '', 'owner|admin|cashier|triage|nurse|doctor|lab|pharmacy', acceptsValue: true, default: '');
+        $this->addOption('role', '', $this->roleHelp(), acceptsValue: true, default: '');
         $this->addOption('phone', '', 'Phone number', acceptsValue: true, default: '');
         $this->addOption('branch', '', 'Branch CODE, e.g. RS. Defaults to the only branch', acceptsValue: true, default: '');
+    }
+
+    /**
+     * The accepted roles, READ FROM THE ENUM rather than typed.
+     *
+     * This line used to be a literal, and it said
+     * `owner|admin|cashier|triage|nurse|doctor|lab|pharmacy` long after five
+     * more roles existed. It was written beside the first eight cases of Role
+     * and nothing moved it when `radiographer`, `midwife`, `theatre`,
+     * `bloodbank` and `records` were added — so `--help` told an operator
+     * those five were not accepted, while `handle()` accepted them happily.
+     * The error paths below already derive their list from `Role::cases()`,
+     * which is why they stayed right; this is the same fix applied here.
+     *
+     * `AbstractCommand::printHelp()` pads the option label to 20 columns and
+     * does NOT wrap a long description, so the continuation lines carry that
+     * indent themselves. 22 = 2 (the renderer's leading indent) + 20.
+     */
+    private function roleHelp(): string
+    {
+        $lines = [];
+        $line  = '';
+
+        foreach (array_column(Role::cases(), 'value') as $role) {
+            $candidate = $line === '' ? $role : $line . ', ' . $role;
+
+            if (mb_strlen($candidate) > 48) {
+                $lines[] = $line . ',';
+                $line    = $role;
+
+                continue;
+            }
+
+            $line = $candidate;
+        }
+
+        $lines[] = $line;
+
+        return 'One of: ' . implode("\n" . str_repeat(' ', 22) . '        ', $lines);
     }
 
     protected function handle(): int

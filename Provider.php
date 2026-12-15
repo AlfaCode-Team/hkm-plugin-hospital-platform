@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Plugins\HospitalPlatform;
 
+use AlfacodeTeam\PhpServicePlatform\Kernel\Container\CoreContainer;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Container\ModuleContainer;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Contracts\ModuleContract;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Events\EventBus;
@@ -15,10 +16,12 @@ use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\DatabasePort;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\EncryptionPort;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\HashingPort;
 use Plugins\HospitalPlatform\API\Contracts\HospitalDirectoryContract;
+use Plugins\HospitalPlatform\API\Contracts\HospitalOpeningContract;
 use Plugins\HospitalPlatform\API\Contracts\HospitalProvisioningContract;
 use Plugins\HospitalPlatform\API\Contracts\HospitalSchemaContract;
 use Plugins\HospitalPlatform\API\Contracts\PlatformAuthContract;
 use Plugins\HospitalPlatform\Application\Services\HospitalDirectory;
+use Plugins\HospitalPlatform\Application\Services\HospitalOpening;
 use Plugins\HospitalPlatform\Application\Services\HospitalProvisioning;
 use Plugins\HospitalPlatform\Application\Services\HospitalSchemaService;
 use Plugins\HospitalPlatform\Application\Services\PlatformAuth;
@@ -69,6 +72,11 @@ final class Provider implements ModuleContract
             // see HospitalProvisioningContract for why provisioning is not a
             // method on the listing contract.
             HospitalProvisioningContract::class,
+            // The step AFTER provisioning: a database with 33 empty tables
+            // cannot be signed in to, and this is what gives it its first
+            // branch and its owner. Separate from provisioning because the
+            // two fail independently and only one of them mints a credential.
+            HospitalOpeningContract::class,
             PlatformAuthContract::class,
             // Separate from the directory on purpose — see the contract's docblock:
             // every method on it opens every hospital's own database.
@@ -125,6 +133,18 @@ final class Provider implements ModuleContract
             ),
         );
 
+        // CoreContainer, not the request container: HospitalOpening builds a
+        // ModuleContainer of its own per hospital, on that hospital's
+        // connection, and needs the app-lifetime parent to build it from.
+        $container->bind(
+            HospitalOpeningContract::class,
+            static fn($c): HospitalOpening => new HospitalOpening(
+                $c->make(DatabasePort::class),
+                $c->make(TenantConnectionResolverContract::class),
+                $c->make(CoreContainer::class),
+            ),
+        );
+
         // No constructor dependencies: this repository is handed the hospital's
         // DatabasePort per call, because it is asked about a different database
         // every time. See its docblock.
@@ -156,6 +176,26 @@ final class Provider implements ModuleContract
 
     public function boot(HttpPipeline $http, CliPipeline $cli, WorkerPipeline $worker, EventBus $events): void
     {
+        // ── THE CORE CONTAINER, BOUND UNDER ITS OWN NAME ────────────────────
+        //
+        // HospitalOpening builds a ModuleContainer per hospital, on that
+        // hospital's connection, and needs the app-lifetime parent to build it
+        // from. Nothing in the kernel binds CoreContainer::class, and that
+        // omission is not inert: bind-it AUTOWIRES it instead, handing out a
+        // brand-new EMPTY container that resolves none of the ports. The
+        // failure then surfaces far from here, as a missing DatabasePort deep
+        // inside a provider's register().
+        //
+        // boot() is the one place with both the real core and permission to
+        // write to it — Kernel::materialize() wires every module here and
+        // freezes the container on the next line, so this is legal now and
+        // would throw a LogicException a moment later.
+        $core = $cli->container();
+
+        if (!$core->has(CoreContainer::class)) {
+            $core->instance(CoreContainer::class, $core);
+        }
+
         // Both commands are ALSO declared in module.json, but that list alone
         // would not register them: DeclaredCommands skips any entry whose
         // constructor takes a parameter — optional ones included — so a command
@@ -190,8 +230,32 @@ final class Provider implements ModuleContract
             $central     = $core->make(DatabasePort::class);
             $connections = $container->make(TenantConnectionResolverContract::class);
 
-            $cli->command(new Infrastructure\Cli\OpenHospitalCommand($central, $connections, $core));
+            // `hospital:open` no longer builds a hospital scope itself — that
+            // moved to HospitalOpening, so the console and the terminal mint an
+            // owner through one piece of code rather than two.
+            $cli->command(new Infrastructure\Cli\OpenHospitalCommand(
+                new Application\Services\HospitalOpening($central, $connections, $core),
+            ));
             $cli->command(new Infrastructure\Cli\AddStaffCommand($central, $connections, $core));
+
+            // `hospital:schema` belongs HERE and not above with the three
+            // class-string commands: it reads and migrates a hospital's own
+            // database, so it needs the same Tenancy resolver those two do, and
+            // the CoreContainer cannot autowire a module-scoped binding.
+            $registry = new Infrastructure\Persistence\HospitalRegistryRepository($central);
+
+            $cli->command(new Infrastructure\Cli\SchemaCommand(
+                new Application\Services\HospitalSchemaService(
+                    $registry,
+                    $connections,
+                    new Infrastructure\Persistence\TenantSchemaRepository(),
+                    new Infrastructure\Provisioning\HospitalMigrator(
+                        $central,
+                        $core->make(EncryptionPort::class),
+                    ),
+                ),
+                new Application\Services\HospitalDirectory($registry),
+            ));
         });
     }
 }

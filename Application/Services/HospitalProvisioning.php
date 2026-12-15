@@ -49,15 +49,10 @@ final readonly class HospitalProvisioning implements HospitalProvisioningContrac
             throw new \DomainException('The id must be 63 characters or fewer, so it can be a hostname label.');
         }
 
-        $driver = match (strtolower(trim($connection['driver'] ?? ''))) {
-            'sqlite', 'sqlite3'               => 'sqlite',
-            'mysql', 'mariadb'                => 'mysql',
-            'pgsql', 'postgres', 'postgresql' => 'pgsql',
-            'sqlsrv', 'mssql', 'sqlserver'    => 'sqlsrv',
-            default                           => throw new \DomainException(
+        $driver = self::normalizeDriver($connection['driver'] ?? '')
+            ?? throw new \DomainException(
                 'Unsupported database driver — choose sqlite, mysql, pgsql or sqlsrv.',
-            ),
-        };
+            );
 
         if ($this->provisioner->slugTaken($slug)) {
             throw new \DomainException("A hospital with the id [{$slug}] is already registered.");
@@ -100,13 +95,48 @@ final readonly class HospitalProvisioning implements HospitalProvisioningContrac
                 );
             }
 
+            // A BLANK CREDENTIAL INHERITS THE CENTRAL ONE FROM .env.
+            //
+            // Neither the console nor the CLI creates a database: the operator
+            // creates it on the same server the central registry already lives
+            // on, then names it here. Asking them to re-type the login for that
+            // server is asking for the one thing they have no new value for —
+            // and an empty box used to reach PDO verbatim, so the schema step
+            // failed with "Access denied for user ''@'localhost' (using
+            // password: NO)" and the whole provision rolled back.
+            //
+            // Only when the chosen driver IS the central driver, because the
+            // central login means nothing on a different engine. A DIFFERENT
+            // host on the same engine still inherits: one MariaDB account is
+            // routinely granted on several hosts, and the operator who meant
+            // otherwise is the one who typed a username.
+            //
+            // The password follows the USERNAME, never independently. Typing a
+            // username and leaving the password blank is a real combination —
+            // a passwordless grant — and must not silently acquire the central
+            // password, which would then be stored, encrypted, against a login
+            // it does not belong to.
+            $central = self::normalizeDriver(env('DB_DRIVER') ?? '') === $driver
+                ? [
+                    'host'     => trim((string) (env('DB_HOST') ?? '')),
+                    'port'     => (int) (env('DB_PORT') ?? 0),
+                    'username' => trim((string) (env('DB_USERNAME') ?? '')),
+                    'password' => (string) (env('DB_PASSWORD') ?? ''),
+                ]
+                : ['host' => '', 'port' => 0, 'username' => '', 'password' => ''];
+
+            $username = trim($connection['username'] ?? '');
+
             $resolved = [
                 'driver'   => $driver,
                 'database' => $database,
-                'host'     => trim($connection['host'] ?? '') ?: '127.0.0.1',
-                'port'     => (int) ($connection['port'] ?? 0) ?: self::defaultPort($driver),
-                'username' => trim($connection['username'] ?? ''),
-                'password' => (string) ($connection['password'] ?? ''),
+                'host'     => trim($connection['host'] ?? '') ?: ($central['host'] ?: '127.0.0.1'),
+                'port'     => (int) ($connection['port'] ?? 0)
+                    ?: ($central['port'] ?: self::defaultPort($driver)),
+                'username' => $username ?: $central['username'],
+                'password' => $username === ''
+                    ? $central['password']
+                    : (string) ($connection['password'] ?? ''),
             ];
         }
 
@@ -167,6 +197,29 @@ final readonly class HospitalProvisioning implements HospitalProvisioningContrac
         );
 
         return $row === null ? null : (int) $row['host_id'];
+    }
+
+    /**
+     * Fold a driver spelling onto the four this plugin provisions.
+     *
+     * Shared by the operator's choice and by DB_DRIVER so the two are compared
+     * on the same footing: .env says `mysql` where a form may say `mariadb`,
+     * and a string comparison of the raw values would decide they are different
+     * engines and withhold the central credentials for no reason.
+     *
+     * Returns null rather than throwing — the caller decides whether an
+     * unknown value is a refusal (the operator's) or simply not a match
+     * (.env's, which may legitimately be sqlite or absent).
+     */
+    private static function normalizeDriver(mixed $driver): ?string
+    {
+        return match (strtolower(trim((string) $driver))) {
+            'sqlite', 'sqlite3'               => 'sqlite',
+            'mysql', 'mariadb'                => 'mysql',
+            'pgsql', 'postgres', 'postgresql' => 'pgsql',
+            'sqlsrv', 'mssql', 'sqlserver'    => 'sqlsrv',
+            default                           => null,
+        };
     }
 
     private static function defaultPort(string $driver): int

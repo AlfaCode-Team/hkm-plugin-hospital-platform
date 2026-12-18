@@ -238,6 +238,11 @@ final class Provider implements ModuleContract
             ));
             $cli->command(new Infrastructure\Cli\AddStaffCommand($central, $connections, $core));
 
+            // The shift sweep. Same reason it is here and not in `commands[]`:
+            // it opens a HOSPITAL's database, so it needs the Tenancy resolver
+            // the CoreContainer cannot autowire. Cron runs it; see the class.
+            $cli->command(new Infrastructure\Cli\CloseShiftsCommand($central, $connections, $core));
+
             // `hospital:schema` belongs HERE and not above with the three
             // class-string commands: it reads and migrates a hospital's own
             // database, so it needs the same Tenancy resolver those two do, and

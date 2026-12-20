@@ -196,12 +196,19 @@ final class Provider implements ModuleContract
             $core->instance(CoreContainer::class, $core);
         }
 
-        // Both commands are ALSO declared in module.json, but that list alone
-        // would not register them: DeclaredCommands skips any entry whose
-        // constructor takes a parameter — optional ones included — so a command
-        // with dependencies stays boot()'s job. Declaring them in both places
-        // is not redundant; the manifest is what `hkm plugins` and the command
-        // inventory read, and this is what makes them runnable.
+        // EVERY command in this plugin is ALSO declared in module.json —
+        // these three and the four deferred ones below — but that list alone
+        // registers NONE of them: DeclaredCommands skips any entry whose
+        // constructor takes a parameter, optional ones included, and all seven
+        // take dependencies. So registration is always boot()'s job here, and
+        // `commands[]` is pure inventory: it is what `hkm plugins` and the
+        // compiled command manifest read, and leaving a command out of it hides
+        // the command from both while this call still makes it runnable.
+        //
+        // Which is why a command is declared there even when it is built in the
+        // deferred callback below. Needing a module-scoped dependency explains
+        // where a command is CONSTRUCTED; it never explains leaving it out of
+        // the manifest.
         //
         // The class-string form resolves them through the CoreContainer, which
         // is exactly right here: its DatabasePort is the CENTRAL connection,
@@ -238,15 +245,20 @@ final class Provider implements ModuleContract
             ));
             $cli->command(new Infrastructure\Cli\AddStaffCommand($central, $connections, $core));
 
-            // The shift sweep. Same reason it is here and not in `commands[]`:
-            // it opens a HOSPITAL's database, so it needs the Tenancy resolver
-            // the CoreContainer cannot autowire. Cron runs it; see the class.
+            // The shift sweep. Same reason it is constructed here rather than
+            // above: it opens a HOSPITAL's database, so it needs the Tenancy
+            // resolver the CoreContainer cannot autowire. It is in `commands[]`
+            // like the rest. Cron runs it; see the class.
             $cli->command(new Infrastructure\Cli\CloseShiftsCommand($central, $connections, $core));
 
-            // `hospital:schema` belongs HERE and not above with the three
-            // class-string commands: it reads and migrates a hospital's own
-            // database, so it needs the same Tenancy resolver those two do, and
-            // the CoreContainer cannot autowire a module-scoped binding.
+            // `hospital:schema` is constructed HERE and not above with the
+            // three class-string commands: it reads and migrates a hospital's
+            // own database, so it needs the same Tenancy resolver those two do,
+            // and the CoreContainer cannot autowire a module-scoped binding.
+            // It is in `commands[]` as well, and that matters more for this one
+            // than for any other: five migration docblocks under the project's
+            // tenant template tell an operator to run `hospital:schema --apply`,
+            // so it has to be findable in the inventory they are reading from.
             $registry = new Infrastructure\Persistence\HospitalRegistryRepository($central);
 
             $cli->command(new Infrastructure\Cli\SchemaCommand(

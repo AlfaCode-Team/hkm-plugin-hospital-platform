@@ -107,7 +107,8 @@ final readonly class HospitalOpening implements HospitalOpeningContract
             );
         }
 
-        $container = $this->hospitalScope($db);
+        $txn       = new TransactionManager($db);
+        $container = $this->hospitalScope($db, $txn);
         $now       = new \DateTimeImmutable('now');
         $branchId  = Uuid::v4()->value;
         $userId    = Uuid::v4()->value;
@@ -122,60 +123,90 @@ final readonly class HospitalOpening implements HospitalOpeningContract
 
         $stamp = WriteStamp::of($branchId, null, 'commissioning', $now, 1);
 
-        /** @var BranchRepository $branches */
-        $branches = $container->makeInScope(BranchRepository::class, 'hospital.operations');
-        $branches->insert([
-            'id'        => $branchId,
-            'code'      => $branchCode,
-            'name'      => $branchName,
-            'address'   => null,
-            'phone'     => null,
-            'is_active' => 1,
-        ], $stamp);
+        // ONE transaction over every write that opens a hospital, because a
+        // hospital opened halfway is worse than one not opened at all. There
+        // are five: the branch, its revision claim, the owner, the owner's
+        // roles, and — on the link path — the one-time setup token.
+        //
+        // Each failure in between is a state somebody then has to explain. A
+        // branch with no owner reads as an empty hospital and invites a second
+        // open(), which the user-count guard above then refuses forever. An
+        // owner with no roles row signs in and sees nothing, because every
+        // permission in this product is a role lookup. And nextRevision() is
+        // written for a caller that holds a transaction — its own comment says
+        // a concurrent creator "loses on the unique index and the caller's
+        // transaction rolls back".
+        //
+        // The password and token are minted ABOVE this block but are only
+        // shown after it commits, so a rollback takes the account they belong
+        // to away with them.
+        $txn->begin();
 
-        // Claim revision 1 so this branch row and the hospital's own first write
-        // do not both believe they are revision 1 — a sync peer reading
-        // `rev > 0` would otherwise receive one of them and not the other.
-        /** @var SequenceRepository $sequences */
-        $sequences = $container->makeInScope(SequenceRepository::class, 'hospital.operations');
-        $sequences->nextRevision($branchId, $now->format('Y-m-d H:i:s'));
+        try {
+            /** @var BranchRepository $branches */
+            $branches = $container->makeInScope(BranchRepository::class, 'hospital.operations');
+            $branches->insert([
+                'id'        => $branchId,
+                'code'      => $branchCode,
+                'name'      => $branchName,
+                'address'   => null,
+                'phone'     => null,
+                'is_active' => 1,
+            ], $stamp);
 
-        /** @var UserRepository $users */
-        $users = $container->makeInScope(UserRepository::class, 'hospital.operations');
-        $users->insert([
-            'id'            => $userId,
-            'branch_id'     => $branchId,
-            'username'      => $username,
-            'password_hash' => password_hash($password, PASSWORD_DEFAULT),
-            'full_name'     => $fullName,
-            'phone'         => $phone,
-            'email'         => $email === '' ? null : $email,
-            'is_active'     => 1,
-            'failed_attempts' => 0,
-            'locked_until'    => null,
-            'last_login_at'   => null,
-            // Only meaningful for the handover path: somebody else typed that
-            // password, so it has to be replaced. A link-opened account chooses
-            // its own on the way in and the flag is cleared there.
-            'must_change_password' => $credential === self::CREDENTIAL_PASSWORD ? 1 : 0,
-        ], $stamp);
+            // Claim revision 1 so this branch row and the hospital's own first write
+            // do not both believe they are revision 1 — a sync peer reading
+            // `rev > 0` would otherwise receive one of them and not the other.
+            /** @var SequenceRepository $sequences */
+            $sequences = $container->makeInScope(SequenceRepository::class, 'hospital.operations');
+            $sequences->nextRevision($branchId, $now->format('Y-m-d H:i:s'));
 
-        $users->replaceRoles(
-            $userId,
-            [['id' => Uuid::v4()->value, 'role' => Role::Owner->value]],
-            $stamp,
-        );
+            /** @var UserRepository $users */
+            $users = $container->makeInScope(UserRepository::class, 'hospital.operations');
+            $users->insert([
+                'id'            => $userId,
+                'branch_id'     => $branchId,
+                'username'      => $username,
+                'password_hash' => password_hash($password, PASSWORD_DEFAULT),
+                'full_name'     => $fullName,
+                'phone'         => $phone,
+                'email'         => $email === '' ? null : $email,
+                'is_active'     => 1,
+                'failed_attempts' => 0,
+                'locked_until'    => null,
+                'last_login_at'   => null,
+                // Only meaningful for the handover path: somebody else typed that
+                // password, so it has to be replaced. A link-opened account chooses
+                // its own on the way in and the flag is cleared there.
+                'must_change_password' => $credential === self::CREDENTIAL_PASSWORD ? 1 : 0,
+            ], $stamp);
 
-        $token     = null;
-        $expiresAt = null;
+            $users->replaceRoles(
+                $userId,
+                [['id' => Uuid::v4()->value, 'role' => Role::Owner->value]],
+                $stamp,
+            );
 
-        if ($credential === self::CREDENTIAL_LINK) {
-            /** @var PasswordSetupContract $links */
-            $links  = $container->makeInScope(PasswordSetupContract::class, 'hospital.operations');
-            $issued = $links->issue($userId, PasswordSetupContract::PURPOSE_SETUP);
+            $token     = null;
+            $expiresAt = null;
 
-            $token     = $issued['token'];
-            $expiresAt = $issued['expires_at'];
+            if ($credential === self::CREDENTIAL_LINK) {
+                /** @var PasswordSetupContract $links */
+                $links  = $container->makeInScope(PasswordSetupContract::class, 'hospital.operations');
+                $issued = $links->issue($userId, PasswordSetupContract::PURPOSE_SETUP);
+
+                $token     = $issued['token'];
+                $expiresAt = $issued['expires_at'];
+            }
+
+            $txn->commit();
+        } catch (\Throwable $e) {
+            $txn->rollback();
+
+            // Rethrown unwrapped: the caller separates a refusal it can show
+            // from a fault it cannot by catching \DomainException, and
+            // wrapping would flatten the two into one unreadable thing.
+            throw $e;
         }
 
         return [
@@ -236,7 +267,7 @@ final readonly class HospitalOpening implements HospitalOpeningContract
      * they would all quietly write to the CENTRAL database, which has no
      * `hms_users` table at all.
      */
-    private function hospitalScope(DatabasePort $db): ModuleContainer
+    private function hospitalScope(DatabasePort $db, TransactionManager $txn): ModuleContainer
     {
         // Nothing in the kernel binds CoreContainer::class, so a caller that
         // resolved one through plain autowiring holds a brand-new EMPTY
@@ -255,7 +286,10 @@ final readonly class HospitalOpening implements HospitalOpeningContract
         $container = new ModuleContainer($this->core);
         $container->setScope('hospital.operations');
         $container->instance(DatabasePort::class, $db);
-        $container->instance(TransactionManager::class, new TransactionManager($db));
+        // The caller's own manager, not a second one built here: open() runs
+        // every write below inside one transaction on it, and the repositories
+        // resolved out of this container have to be counting the same depth.
+        $container->instance(TransactionManager::class, $txn);
 
         (new HospitalProvider())->register($container);
 

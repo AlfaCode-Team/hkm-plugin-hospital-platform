@@ -15,11 +15,13 @@ use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\ClockPort;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\DatabasePort;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\EncryptionPort;
 use AlfacodeTeam\PhpServicePlatform\Kernel\Ports\HashingPort;
+use Plugins\HospitalPlatform\API\Contracts\HospitalBranchesContract;
 use Plugins\HospitalPlatform\API\Contracts\HospitalDirectoryContract;
 use Plugins\HospitalPlatform\API\Contracts\HospitalOpeningContract;
 use Plugins\HospitalPlatform\API\Contracts\HospitalProvisioningContract;
 use Plugins\HospitalPlatform\API\Contracts\HospitalSchemaContract;
 use Plugins\HospitalPlatform\API\Contracts\PlatformAuthContract;
+use Plugins\HospitalPlatform\Application\Services\HospitalBranches;
 use Plugins\HospitalPlatform\Application\Services\HospitalDirectory;
 use Plugins\HospitalPlatform\Application\Services\HospitalOpening;
 use Plugins\HospitalPlatform\Application\Services\HospitalProvisioning;
@@ -140,6 +142,17 @@ final class Provider implements ModuleContract
             HospitalOpeningContract::class,
             static fn($c): HospitalOpening => new HospitalOpening(
                 $c->make(DatabasePort::class),
+                $c->make(TenantConnectionResolverContract::class),
+                $c->make(CoreContainer::class),
+            ),
+        );
+
+        // CoreContainer for the same reason HospitalOpening takes one: it builds
+        // a ModuleContainer per hospital on that hospital's connection, and an
+        // autowired empty container would fail later and further away.
+        $container->bind(
+            HospitalBranchesContract::class,
+            static fn($c): HospitalBranches => new HospitalBranches(
                 $c->make(TenantConnectionResolverContract::class),
                 $c->make(CoreContainer::class),
             ),

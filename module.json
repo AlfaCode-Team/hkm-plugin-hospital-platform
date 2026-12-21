@@ -14,7 +14,8 @@
         "Plugins\\HospitalPlatform\\API\\Contracts\\HospitalProvisioningContract",
         "Plugins\\HospitalPlatform\\API\\Contracts\\HospitalOpeningContract",
         "Plugins\\HospitalPlatform\\API\\Contracts\\PlatformAuthContract",
-        "Plugins\\HospitalPlatform\\API\\Contracts\\HospitalSchemaContract"
+        "Plugins\\HospitalPlatform\\API\\Contracts\\HospitalSchemaContract",
+        "Plugins\\HospitalPlatform\\API\\Contracts\\HospitalBranchesContract"
     ],
     "routes": [],
     "emits": [],

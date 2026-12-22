@@ -52,9 +52,24 @@ namespace Plugins\HospitalPlatform\API\Contracts;
  *
  * Only the DIGEST is stored, exactly as for a session token and for the same
  * reason: a copy of the registry must not be a set of working credentials. The
- * key is therefore returned exactly once and cannot be read back — re-issuing
- * is the hospital Owner's, from inside their own console, because they are the
- * ones who know their node has lost it.
+ * key is therefore returned exactly once and cannot be read back. Losing it
+ * means minting another, and {@see reissueSyncKey()} is how.
+ *
+ * ────────────────────────────────────────────────────────────────────────────
+ * AND IT CAN BE REPLACED FROM HERE TOO
+ * ────────────────────────────────────────────────────────────────────────────
+ *
+ * The hospital's Owner can re-issue a branch's key from their own console, and
+ * that is the ordinary route: they are the ones who know their node has lost
+ * it. For a while it was the ONLY route, which left support able to create a
+ * branch with a key and unable to replace one — and the case where a key has
+ * to be replaced is disproportionately the case where the Owner cannot do it:
+ * the key leaked, the node was stolen, or the Owner is locked out of the very
+ * console the re-issue lives in.
+ *
+ * So {@see reissueSyncKey()} exists, with the same audit trail as every other
+ * act here, and with a line written into the HOSPITAL's own log as well so the
+ * Owner can see that support replaced it and when.
  */
 interface HospitalBranchesContract
 {
@@ -91,4 +106,29 @@ interface HospitalBranchesContract
      * @throws \RuntimeException the hospital's database could not be opened
      */
     public function add(string $tenantId, array $branch): array;
+
+    /**
+     * Replace one branch's synchronisation key and return the new one.
+     *
+     * The old key stops working the moment this commits, which is the point:
+     * a key that leaked is not retired by issuing a second one alongside it.
+     * The branch's node is offline until somebody types the new key in, so
+     * this is done when that is the lesser problem.
+     *
+     * The branch itself is untouched — same id, same code, same numbers. Only
+     * the credential changes.
+     *
+     * @return array{
+     *     branchId: string,
+     *     branchCode: string,
+     *     branchName: string,
+     *     syncKey: string
+     * }
+     *     Shaped exactly as {@see add()}'s, so one screen shows either. As
+     *     there, `syncKey` is returned once and is not recoverable.
+     *
+     * @throws \DomainException  no such branch at this hospital
+     * @throws \RuntimeException the hospital's database could not be opened
+     */
+    public function reissueSyncKey(string $tenantId, string $branchId): array;
 }

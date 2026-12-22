@@ -264,6 +264,13 @@ final class Provider implements ModuleContract
             // like the rest. Cron runs it; see the class.
             $cli->command(new Infrastructure\Cli\CloseShiftsCommand($central, $connections, $core));
 
+            // The lab-field sweep, constructed here for the same reason: it
+            // reads a HOSPITAL's catalogue. Unlike the shift sweep it is not
+            // for cron — it reports by default and repairs only with
+            // --restore, because it rewrites clinical configuration after a
+            // fault. See the class.
+            $cli->command(new Infrastructure\Cli\LabFieldsCommand($central, $connections, $core));
+
             // `hospital:schema` is constructed HERE and not above with the
             // three class-string commands: it reads and migrates a hospital's
             // own database, so it needs the same Tenancy resolver those two do,

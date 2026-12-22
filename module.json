@@ -26,7 +26,8 @@
         "Plugins\\HospitalPlatform\\Infrastructure\\Cli\\AddPlatformAdminCommand",
         "Plugins\\HospitalPlatform\\Infrastructure\\Cli\\AddStaffCommand",
         "Plugins\\HospitalPlatform\\Infrastructure\\Cli\\SchemaCommand",
-        "Plugins\\HospitalPlatform\\Infrastructure\\Cli\\CloseShiftsCommand"
+        "Plugins\\HospitalPlatform\\Infrastructure\\Cli\\CloseShiftsCommand",
+        "Plugins\\HospitalPlatform\\Infrastructure\\Cli\\LabFieldsCommand"
     ],
     "documentation": "The CONTROL PLANE of this cloud: one hospital is one tenant, with its own database and its own host. The registry it reads and writes (`tenants`, `tenant_hosts`) belongs to the Tenancy plugin and the clinical tables belong to the Hospital plugin's tenant template; the one table this owns is `platform_sessions`, the sign-ins on the control-plane host. It exists so that provisioning a hospital is one reviewed action \u2014 `hospital:add` at a terminal, or the console's Add-a-hospital form behind a platform-admin session \u2014 instead of four hand-written INSERTs.",
     "config": [
